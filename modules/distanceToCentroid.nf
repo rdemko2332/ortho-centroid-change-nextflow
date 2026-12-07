@@ -75,6 +75,30 @@ process filterDistanceToOwnCentroidHits {
     template 'filterDistanceToOwnCentroidHits.bash'
 }
 
+/**
+* Merge+sort the 418 batchDistances.tsv files (~9.58M rows total -- one per
+* protein) at the file level via the shell `sort`, not through Nextflow's
+* dataflow channels. splitText()+toSortedList()+flatMap, as used for the
+* much smaller per-group merges elsewhere in this repo, routes one dataflow
+* message per line; at this row count that stalls the pipeline for hours
+* with no error (confirmed on the cluster run stuck for 5+ hours with zero
+* task submissions after all upstream batches had already completed).
+*/
+process sortNewDistances {
+  container 'veupathdb/orthofinder:1.9.97'
+
+  publishDir "$params.outputDir", mode: 'copy'
+
+  input:
+    path batchFiles
+
+  output:
+    path 'newDistances.tsv'
+
+  script:
+    template 'sortMergeDistances.bash'
+}
+
 process flagProteinsByDistance {
   container 'veupathdb/orthofinder:1.9.97'
 
@@ -118,14 +142,11 @@ workflow distanceToCentroidWorkflow {
     batchDistances = filterDistanceToOwnCentroidHits(
         batchHits, seqToGroup.collect(), merged.txt.collect())
 
-    // Same collectFile-merge-order concern as centroidRecompute.nf: sort
-    // actual line content, not just rely on arrival order, so this stays a
-    // stable cache input for calculateNewCentroidDistanceStats/flagProteinsByDistance.
-    newDistances = batchDistances
-        .splitText()
-        .toSortedList()
-        .flatMap { it }
-        .collectFile(name: 'newDistances.tsv', storeDir: params.outputDir)
+    // Determinism concern is the same as centroidRecompute.nf's, but at
+    // ~9.58M rows (one per protein, not one per group) the line-level
+    // splitText()/toSortedList() merge that works there stalls the pipeline
+    // for hours -- see sortNewDistances above. Sort at the file level instead.
+    newDistances = sortNewDistances(batchDistances.collect())
 
     // Old distance-to-(then-current)-centroid data already exists -- it's
     // exactly what intraGroupBlastFile.tsv/intraResidualGroupBlastFile.tsv
