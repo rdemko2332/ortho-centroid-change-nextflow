@@ -90,7 +90,12 @@ process sortNewDistances {
   publishDir "$params.outputDir", mode: 'copy'
 
   input:
-    path batchFiles
+    // Every filterDistanceToOwnCentroidHits batch emits an identically-named
+    // batchDistances.tsv, so collect()-ing all 418 into this one task needs
+    // stageAs to give each a unique staged name -- otherwise Nextflow aborts
+    // with an input file name collision. The staged names don't matter to
+    // sortMergeDistances.bash, which just sorts whatever it's given.
+    path batchFiles, stageAs: 'batch_*.tsv'
 
   output:
     path 'newDistances.tsv'
