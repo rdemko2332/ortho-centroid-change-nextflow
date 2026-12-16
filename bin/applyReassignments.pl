@@ -84,7 +84,14 @@ while (my $line = <$in>) {
         }
 
         if (scalar(@members) == 1) {
-            print $dis "$members[0]\t$groupId\n";
+            if ($removeFrom{$groupId}) {
+                # Actually lost its one non-centroid member via reassignment.
+                print $dis "$members[0]\t$groupId\n";
+            }
+            else {
+                # Already a singleton, untouched by reassignment -- not a dissolution.
+                print $out "$groupId: " . join(' ', @members) . "\n";
+            }
         }
         elsif (scalar(@members) >= 2) {
             print $out "$groupId: " . join(' ', @members) . "\n";
