@@ -41,6 +41,31 @@ process globalFlaggedSearchDiamond {
     template 'globalFlaggedSearchDiamond.bash'
 }
 
+/**
+* Same file-level sort/merge as distanceToCentroid.nf's sortNewDistances,
+* and for the same reason: splitText()+toSortedList()+flatMap over the
+* ~1948 globalFlaggedSearchDiamond batches (~1.8M rows total) stalls the
+* pipeline for hours with zero task submissions once all upstream batches
+* have already completed. Merge+sort at the shell level instead.
+*/
+process sortMergeFlaggedHits {
+  container 'veupathdb/orthofinder:1.9.97'
+
+  publishDir "$params.outputDir", mode: 'copy'
+
+  input:
+    // Every globalFlaggedSearchDiamond batch emits an identically-named
+    // flaggedHits.tsv, so collect()-ing them all into this one task needs
+    // stageAs to give each a unique staged name.
+    path batchFiles, stageAs: 'batch_*.tsv'
+
+  output:
+    path 'flaggedHits.tsv'
+
+  script:
+    template 'sortMergeFlaggedHits.bash'
+}
+
 process compareExponentsAndDecideReassignment {
   container 'veupathdb/orthofinder:1.9.97'
 
@@ -139,15 +164,16 @@ workflow reassignmentWorkflow {
     // Same collectFile-merge-order concern as centroidRecompute.nf/
     // distanceToCentroid.nf: sort actual line content before merging so
     // this stays a stable cache input for compareExponentsAndDecideReassignment.
-    flaggedHits = globalFlaggedSearchDiamond(
-        flagged.splitFasta(by: 1000, file: true),
-        newBestRepsFullFasta.collect(),
-        params.globalSearchEvalue,
-        params.distanceDiamondOutputFields)
-        .splitText()
-        .toSortedList()
-        .flatMap { it }
-        .collectFile(name: 'flaggedHits.tsv', storeDir: params.outputDir)
+    // Done via sortMergeFlaggedHits (shell-level sort), not Nextflow's
+    // splitText()/toSortedList() dataflow operators -- see that process's
+    // comment for why.
+    flaggedHits = sortMergeFlaggedHits(
+        globalFlaggedSearchDiamond(
+            flagged.splitFasta(by: 1000, file: true),
+            newBestRepsFullFasta.collect(),
+            params.globalSearchEvalue,
+            params.distanceDiamondOutputFields)
+            .collect())
 
     reassignments = compareExponentsAndDecideReassignment(
         flaggedProteins, flaggedHits, params.exponentImprovement)
